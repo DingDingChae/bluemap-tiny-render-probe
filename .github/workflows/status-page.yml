@@ -45,12 +45,22 @@ permissions:
   pages: write
   id-token: write
 
-# Shared with any other Pages deployment in this repository so two of them cannot race
-# and leave the site showing whichever finished last. A queued rebuild supersedes an
-# older queued one; an in-flight deployment is allowed to finish.
-concurrency:
-  group: pages
-  cancel-in-progress: false
+# There is deliberately no `concurrency` group here, and that is not an oversight.
+#
+# The obvious setting - a shared `pages` group so rebuilds cannot race - livelocks this
+# workflow exactly when it is most wanted. GitHub cancels the older *queued* run in a
+# group when a newer one arrives, and `cancel-in-progress: false` does not change that:
+# it only protects a run that has already started. So during a long render, when the
+# hosted runners are saturated and a tracked workflow finishes every few minutes, every
+# queued rebuild is cancelled by the next one before a runner is ever free to take it,
+# and the page never publishes at all. That was observed here, not theorised: four
+# consecutive rebuilds were cancelled while waiting for a runner.
+#
+# Running them all is safe. Pages deployments are serialised by the `github-pages`
+# environment rather than by this file, and an out-of-order deploy is self-describing
+# rather than misleading, because the page states the time it was generated from - so a
+# slightly older page is visibly older rather than quietly wrong. The next trigger and
+# the schedule correct it either way.
 
 jobs:
   build:
