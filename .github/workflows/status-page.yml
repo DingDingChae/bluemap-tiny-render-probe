@@ -1,0 +1,98 @@
+name: Status page
+
+# Publishes this probe's status page to GitHub Pages, so the state of the probe can be
+# read without opening the Actions tab.
+#
+# The page is generated from the GitHub API every time this runs, and holds no recorded
+# state of its own. That is the whole design: a status page somebody has to remember to
+# update is a status page that is wrong, and a wrong one is worse than none, because a
+# missing page sends the reader to the Actions tab and a stale one does not.
+#
+# It therefore has to rebuild often enough to be worth trusting:
+#   * `workflow_run` catches the interesting moment - a tracked workflow just finished -
+#     and gets the new conclusion onto the page within a minute of it existing.
+#   * `schedule` covers everything `workflow_run` cannot see, including a run that is
+#     still in flight (the page says "in progress" and needs to stop saying it) and a
+#     dispatch of a workflow not in the list below.
+#   * `workflow_dispatch` is for when somebody is looking at the page right now.
+#   * `push` republishes when the generator or the probe's own description changes.
+#
+# `workflow_run` only fires for workflows on the default branch, and matches by workflow
+# name rather than by file, so renaming a workflow silently drops it from this list.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_run:
+    workflows:
+      - Render world
+      - CI
+      - Pages
+      - BlueMap jars
+      - Encrypted render
+    types: [completed]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/status/**
+      - .github/workflows/status-page.yml
+
+# `actions: read` is what lets the generator list workflow runs; without it the API
+# returns the workflows and no runs, and the page would be confidently empty.
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+# Shared with any other Pages deployment in this repository so two of them cannot race
+# and leave the site showing whichever finished last. A queued rebuild supersedes an
+# older queued one; an in-flight deployment is allowed to finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the status page
+    runs-on: ubuntu-latest
+    steps:
+      # The vendored BlueMap submodule is a large Java tree that nothing here reads, so
+      # it is deliberately not checked out.
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # No install step: the generator is one dependency-free ES module, which keeps this
+      # workflow fast enough to run on every tracked workflow completion and leaves it
+      # nothing to break on a lockfile it does not have.
+      - name: Generate the page from the GitHub API
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/status/build-status-page.mjs --repo "$GITHUB_REPOSITORY" --out dist
+
+      # Proves the generator actually wrote a page, and that the page carries a run
+      # conclusion rather than an empty shell. A deployment of a blank page would be
+      # green, published, and useless.
+      - name: Check the page is not empty
+        run: |
+          test -s dist/index.html || { echo "dist/index.html is missing or empty"; exit 1; }
+          grep -q 'Latest state of every workflow' dist/index.html \
+            || { echo "the page did not render its results section"; exit 1; }
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy to Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

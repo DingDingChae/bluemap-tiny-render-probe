@@ -11,16 +11,17 @@ on:
 # so the screenshot script can download the capture artifact the CI workflow uploaded.
 # Without `actions: read` that download is refused and the gallery reports itself
 # unavailable, which is honest but not the intended result.
+# `pages: write` and `id-token: write` are absent on purpose: this workflow no longer
+# deploys (see the note at the end of the build job), so it should not hold the
+# permissions that a deployment needs.
 permissions:
   contents: read
-  pages: write
-  id-token: write
   actions: read
 
 # One deployment at a time. A queued run supersedes an older one rather than racing it,
 # but an in-flight deployment is allowed to finish so Pages is never left half-published.
 concurrency:
-  group: pages
+  group: pages-site-build
   cancel-in-progress: false
 
 jobs:
@@ -82,32 +83,30 @@ jobs:
         working-directory: design/packages/site
         run: node scripts/assert-base-path.mjs --dist dist --base "/${GITHUB_REPOSITORY#*/}/"
 
-      # `enablement` matters in a repository that has never published Pages: without it
-      # this step fails with "Get Pages site failed ... Not Found", which reads as a broken
-      # build and is actually a repository setting nobody has turned on yet.
+      # ---------------------------------------------------------------------------------
+      # Probe-only divergence from the product repository: this workflow builds the
+      # documentation site and stops, rather than deploying it.
       #
-      # Creating the site needs more than the workflow token carries, though - the job's
-      # `pages: write` permission lets it publish to a site that exists, not bring one into
-      # being - so the same token chain the release job uses is offered first and the
-      # workflow token remains the last resort. A repository where none of them may create
-      # a Pages site gets a clear refusal from this step rather than a green deploy nobody
-      # can visit.
-      - uses: actions/configure-pages@v5
+      # A repository has exactly one Pages site, and this one publishes the probe status
+      # page to it - the page that reports what state this probe is in without anybody
+      # opening the Actions tab. Deploying the documentation site here as well would not
+      # merge the two. Whichever workflow finished last would win, and the site would show
+      # one or the other depending on timing. A status page that is sometimes silently
+      # replaced by something else is worse than no status page at all, because a missing
+      # page sends the reader to the Actions tab and a wrong one does not.
+      #
+      # Everything above this line is the product's own workflow, unchanged, including the
+      # base-path gate - which is the part of this file that has ever caught a real bug,
+      # and it catches it at build time rather than at deploy time. So the probe still
+      # proves what it was here to prove: that the site builds, and that it is addressed at
+      # the subpath of the repository it is actually being built in.
+      #
+      # The publishing half is exercised in the product repository, which is where the
+      # documentation site is meant to be served from in the first place.
+      # ---------------------------------------------------------------------------------
+      - name: Keep the built site as an artifact instead of deploying it
+        uses: actions/upload-artifact@v4
         with:
-          enablement: true
-          token: ${{ secrets.RELEASE_TOKEN || secrets.ORG_TOKEN || secrets.GITHUB_TOKEN }}
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
+          name: documentation-site
           path: design/packages/site/dist
-
-  deploy:
-    name: Deploy to Pages
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          retention-days: 7

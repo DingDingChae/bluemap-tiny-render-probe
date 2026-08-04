@@ -1,581 +1,218 @@
-# material-bluemap
+# material-bluemap tiny render probe
 
-A from-scratch TypeScript port of [BlueMap](https://github.com/BlueMap-Minecraft/BlueMap), the
-Minecraft 3D map renderer and web viewer. It is built to ship as two things from one codebase:
+A throwaway repository holding one deliberately tiny Minecraft world, so
+[material-bluemap](https://github.com/Ding-Ding-Projects/material-bluemap)'s whole render
+pipeline can be run end to end in minutes instead of hours.
 
-- a **Material Design 3 Electron desktop app** that renders local Minecraft worlds offline and
-  connects to remote BlueMap servers, and
-- a **standalone headless server** (`@material-bluemap/cli`) that renders and serves the map
-  webapp to ordinary browsers.
+**[Status page](https://dingdingchae.github.io/bluemap-tiny-render-probe/)** — what state this
+probe is in, generated from the GitHub API, no Actions tab required.
 
-Target world versions: Minecraft **1.12.2 through 26.x**.
+> [!IMPORTANT]
+> This is not the product. It is a disposable copy of material-bluemap with a 96×96 world
+> committed at `worlds/world`. Delete it whenever it stops being useful.
 
-**How rendering works.** Local world rendering runs upstream BlueMap's own Java renderer, built
-from the vendored source and driven by the app, so a world can be rendered today rather than
-after the TypeScript mesher is finished. The TypeScript mesher is still being written and will
-replace it, gated on producing byte-identical output. Everything around the renderer, the
-viewer, the world reading layer, the resource-pack pipeline, the server and the whole interface,
-is TypeScript. See [Rendering engines](#rendering-engines).
+**Contents** — [Why it exists](#why-it-exists) ·
+[What it proves](#what-it-proves-and-what-it-does-not) ·
+[Dispatching a run](#dispatching-a-run-by-hand) ·
+[The trap](#the-trap-git-silently-drops-every-region-file) ·
+[Divergences from the product](#deliberate-divergences-from-the-product-repository)
 
-## Status: in development, and honest about it
+## Why it exists
 
-**[Download the latest Windows installer](https://github.com/Ding-Ding-Projects/material-bluemap/releases/latest)**
-· [all releases](https://github.com/Ding-Ding-Projects/material-bluemap/releases)
-· [documentation site](https://ding-ding-projects.github.io/material-bluemap/)
+The interesting bugs in a render workflow are almost never in the rendering. They are in the
+fetching, the planning, the sharding, the merging and the publishing — and every one of those
+can be exercised by a world small enough to fit in a single git object.
 
-The documentation site is a Material 3 tabbed application, not a plain scroll: `Search` owns
-independent regex-builder-backed searches for documentation, settings, tabs, groups and bulk
-close; `Changelog` reads the committed release history with date filters and export; `Settings`
-persists language mode, both funny-level sliders and per-element appearance controls; and
-`Ctrl+Shift+F` opens the searchable command palette, and the changelog date filter is an anchored
-calendar with typed ISO/slash dates, month jumps, presets and range selection. Pages copy follows
-the persisted English, Hong Kong Cantonese or bilingual mode and both funny-level sliders while
-search builders refresh their own labels when that choice changes. These surfaces are assembled in
-`design/packages/site/src/main.ts` and verified with the site type checker, Vitest suite and
-Vite production build.
+Probing them against a real world means waiting hours to find out that a path was wrong, and
+paying that wait again every time you change one line. So this repository trades away
+everything about scale in exchange for a fast, honest answer to one question: does a world go
+in one end and a map come out the other.
 
-Every push to the default branch that passes lint, build and the full test suite publishes a real
-Squirrel.Windows installer with its own uniquely tagged release. Read what it can and cannot do
-before installing it.
+It is kept separate from the product repository for the same reason the
+[CI probe](https://github.com/Ding-Ding-Projects/material-bluemap-ci-probe) is: a workflow
+cannot prove it works in a fresh repository from inside one where it already works. It is kept
+separate from the CI probe because the two answer different questions — that one takes a 6.6 GB
+world out of another repository's release and takes hours; this one takes 155 KB out of its own
+checkout and takes minutes.
 
-**What works today.** Browsing a **remote** BlueMap server end to end: the viewer, the three.js
-scene, markers, the token-gated embedded server and its reverse proxy. The whole world-reading
-layer (NBT, compression, region containers, chunk decoders for 1.12.2 through 26.x) and the
-resource-pack pipeline are ported and unit tested.
+**The world.** One region file, `worlds/world/region/r.0.0.mca`, plus its `level.dat`. That is
+a 96×96 block area — one shard, no matrix, no waves, no tree merge. The degenerate case is
+worth having on purpose, because special-cased code is exactly where the smallest input tends
+to be got wrong.
 
-> **Rendering a local world does not work yet.** The mesher is Phase D and has not been written,
-> so the app cannot turn a Minecraft save into a map. It can only display a map somebody else's
-> BlueMap server already rendered. Nothing in the app is a mock or a demo shell, which is why it
-> currently does less than a finished product would.
-
-Phases 0, A and B are complete and verified. Phase C is ported with its exit criteria not yet
-run. D through I are pending. See [Phase status](#phase-status).
-
-## Screenshots
-
-Every menu, dialog, panel and editor the application has, photographed from the real running
-application by the project's Playwright harness. None is a mockup. The world under the interface
-was generated by `packages/worldgen` and rendered by upstream BlueMap's Java engine, then served
-to the application over loopback; the harness fails its own run if the application reaches the
-public internet while capturing.
-
-<img src="docs/screenshots/shell-1280x800.png" alt="The material-bluemap desktop application showing a Minecraft world in three dimensions, with its own Material title bar across the top, the viewer control bar at the top right, and the settings, servers and configuration buttons at the bottom left" width="900">
-
-Open a section to see the rest. Each capture's own caption sits beside it in
-`docs/screenshots/captions.md`, and `docs/screenshots/manifest.json` records what took it, by
-what method, and every surface the run could not reach.
+## What it proves, and what it does not
 
 <details>
-<summary><b>Starting a render: the guide, step by step</b></summary>
+<summary><strong>What a green run here actually tells you</strong></summary>
 
-Captured from the installed Windows build on an off-screen desktop, driving the real
-packaged app. The Mojang download consent was **declined** in this run, which is why the
-review step says the render would stop before it started: that is the app being honest
-about a decision nobody made, not a failure.
-
-**Where rendered maps are stored**, asked once during setup and changeable later in
-Settings. Nothing is written to disk until the first render starts.
-
-![The setup step that chooses where rendered maps are stored](docs/screenshots/guide-0-where-maps-are-stored.png)
-
-**Choosing a world.** The folder is checked as soon as it is given, and the dimensions
-offered come from the world itself rather than from a list of vanilla defaults - here one
-dimension with one region file.
-
-![The guide's first step with a world folder accepted and its dimensions read](docs/screenshots/guide-1-world-validated.png)
-
-**Where the map is written.** The folder every tile, the viewer copy and the engine's
-working files go under, plus the map's own storage setting.
-
-![The guide's step four, choosing the folder the rendered map is written to](docs/screenshots/guide-2-where-it-goes.png)
-
-**What is about to happen.** The world, the dimension, the map id, the folder it is
-written to and the engine that will run, stated before anything starts.
-
-![The guide's review step listing the world, dimension, map, destination folder and engine](docs/screenshots/guide-3-review-and-start.png)
-
-**Maps and servers.** A finished render becomes an entry in this same list, beside any
-remote BlueMap server, so switching between a map rendered here and one served elsewhere
-is the same action.
-
-![The maps and servers list, holding a remote BlueMap server entry](docs/screenshots/guide-4-map-server-list.png)
+- The repository world source end to end: reading a world out of the checkout, planning the
+  render, sharding it, running the shards, merging the pieces, publishing the result.
+- That a world committed to a repository survives the commit at all — which is not free, and
+  is [the trap](#the-trap-git-silently-drops-every-region-file) below.
+- That the render workflow's dispatch inputs, defaults and concurrency behave the way the
+  workflow file says they do, quickly enough to iterate on.
+- That the plan step's smallest case works: one region file, one shard, none of the splitting
+  machinery engaged.
 
 </details>
 
 <details>
-<summary><b>Window sizes, display scales and colour schemes</b> - where clipping and sizing defects appear first</summary>
+<summary><strong>What it deliberately does not tell you</strong></summary>
 
-| | |
-|---|---|
-| <img src="docs/screenshots/shell-1920x1080.png" alt="The application at 1920 by 1080 pixels" width="420"> | <img src="docs/screenshots/shell-800x600-narrow.png" alt="The application at 800 by 600 pixels, the narrowest supported window" width="420"> |
-| 1920x1080 | 800x600, the narrowest supported width |
-| <img src="docs/screenshots/theme-light.png" alt="The application in the light colour scheme" width="420"> | <img src="docs/screenshots/theme-dark.png" alt="The application in the dark colour scheme" width="420"> |
-| Light scheme | Dark scheme |
-| <img src="docs/screenshots/shell-scale-1x.png" alt="The application at 100 percent display scale" width="420"> | <img src="docs/screenshots/shell-scale-2x.png" alt="The application at 200 percent display scale" width="420"> |
-| 100% display scale | 200% display scale |
-
-Also captured: 1024x768, and 125% and 150% display scale.
-
-</details>
-
-<details>
-<summary><b>The window's own chrome</b> - the Material title bar, its window buttons and the control bar</summary>
-
-The window is frameless, so the operating system draws no caption bar and the application draws
-all of it, including the three window buttons.
-
-<img src="docs/screenshots/chrome-titlebar.png" alt="The application's own Material title bar across the full width of the window: a circular logo and the title Material BlueMap on the left, minimize, maximize and close buttons on the right" width="900">
-
-| | |
-|---|---|
-| <img src="docs/screenshots/chrome-titlebar-window-buttons.png" alt="The minimize, maximize and close buttons the application draws for itself" width="200"> | <img src="docs/screenshots/chrome-shell-buttons.png" alt="The three round shell buttons: settings, maps and servers, and server configuration" width="60"> |
-| The window buttons | The shell buttons |
-
-<img src="docs/screenshots/chrome-control-bar.png" alt="The viewer control bar: the menu button on the left, and on the right the day and night switch, the perspective, flat and free-flight view modes, reset camera, live x and z position inputs, and a compass" width="900">
+- **Nothing about sharding at scale.** One region file produces one shard, so the matrix
+  split, the sequential waves past 256 shards and the tree merge are all skipped. None of them
+  are exercised here.
+- **Nothing about the release-asset or URL world sources**, part joining or checksum
+  verification. This world comes out of the tree; the
+  [CI probe](https://github.com/Ding-Ding-Projects/material-bluemap-ci-probe) covers the
+  release path.
+- **Nothing about whether the map is correct.** Whether the tiles are right belongs to the
+  product repository's oracle comparison. This only proves the pipeline runs.
+- **Nothing about timing on a real world.** A render that finishes in minutes here says
+  nothing about one that takes hours, and nothing at all about the disk and memory ceilings
+  that only appear at size.
+- **Nothing that is asserted in this repository.** Whether the current render succeeds is on
+  the [status page](https://dingdingchae.github.io/bluemap-tiny-render-probe/), read from the
+  API at build time. It is not written down anywhere here, because a written-down status is a
+  status that goes stale without telling anyone.
 
 </details>
 
-<details>
-<summary><b>First run</b> - the three setup steps, the language modes and the two funny levels</summary>
+## Dispatching a run by hand
 
-Captured on a throwaway profile, so it is genuinely a first run. The harness answers it the way
-a cautious person would: it declines the Mojang download consent, which is a real answer, is
-remembered, and downloads nothing.
-
-| | | |
-|---|---|---|
-| <img src="docs/screenshots/firstrun-1-welcome.png" alt="The first-run welcome step, offering English, Cantonese and bilingual language modes and a separate funny level slider for each language" width="280"> | <img src="docs/screenshots/firstrun-2-consent.png" alt="The first-run Minecraft files step, asking once whether the application may download Minecraft's own client files and saying what each answer means" width="280"> | <img src="docs/screenshots/firstrun-3-storage.png" alt="The first-run map storage step, asking where rendered maps should be written" width="280"> |
-| Welcome, with the language modes | Minecraft files | Map storage |
-
-<img src="docs/screenshots/firstrun-1-welcome-window.png" alt="The first-run setup dialog over the whole application window on a fresh profile" width="900">
-
-</details>
-
-<details>
-<summary><b>The menu</b> - its root page, the maps, markers, settings and info pages, and the regex builder</summary>
-
-| | |
-|---|---|
-| <img src="docs/screenshots/menu-root.png" alt="The main menu side sheet, listing maps, markers, settings and info, then go fullscreen, reset camera, take screenshot and update map" width="420"> | <img src="docs/screenshots/menu-maps.png" alt="The maps page of the menu, listing the maps the active profile serves with a search bar above them" width="420"> |
-| The root page | Maps |
-| <img src="docs/screenshots/menu-settings.png" alt="The viewer settings page of the menu, with view, resolution, render distance and free-flight controls" width="420"> | <img src="docs/screenshots/menu-info.png" alt="The info page of the menu, with the application version at the foot of it" width="420"> |
-| Viewer settings | Info |
-| <img src="docs/screenshots/menu-markers.png" alt="The marker page of the menu, showing the marker sets of the map that is loaded" width="420"> | <img src="docs/screenshots/menu-search.png" alt="The settings menu filtered by its own search bar, showing how many settings match" width="420"> |
-| Markers | The menu's search bar |
-
-<img src="docs/screenshots/menu-regex-builder.png" alt="The regex builder anchored to the menu's search bar, with a pattern box, the supported flags, and buttons for character classes, anchors, groups, alternation, quantifiers and literals above the live matches" width="420">
-
-</details>
-
-<details>
-<summary><b>Settings</b> - the drawer, every section in it, its search and its regex builder</summary>
-
-<img src="docs/screenshots/settings-drawer.png" alt="The application settings drawer open over the map, with a search field at the top and the Mojang download consent section below it" width="900">
-
-| | | |
-|---|---|---|
-| <img src="docs/screenshots/settings-section-mojang-download-consent.png" alt="The Mojang download consent settings section, showing the answer given during setup and the text being agreed to" width="280"> | <img src="docs/screenshots/settings-section-java-runtime.png" alt="The Java runtime settings section" width="280"> | <img src="docs/screenshots/settings-section-map-storage-directory.png" alt="The section that sets where rendered maps go" width="280"> |
-| Mojang download consent | Java runtime | Where rendered maps go |
-| <img src="docs/screenshots/settings-section-world-folder.png" alt="The world folder settings section" width="280"> | <img src="docs/screenshots/settings-section-github-account.png" alt="The GitHub account settings section in its signed-out state" width="280"> | <img src="docs/screenshots/settings-search.png" alt="The settings drawer filtered by its search field" width="280"> |
-| World folder | GitHub account, signed out | The settings search |
-
-<img src="docs/screenshots/settings-regex-builder.png" alt="The regex builder anchored to the settings search, showing the pattern, the supported flags, the guided token palette and the live matches against the text on screen" width="420">
-
-</details>
-
-<details>
-<summary><b>The options editor</b> - all eight tabs of BlueMap's own configuration</summary>
-
-<img src="docs/screenshots/config-screen.png" alt="The options editor with eight tabs, a search across all 154 settings on them, and the core settings below" width="900">
-
-| | | |
-|---|---|---|
-| <img src="docs/screenshots/config-tab-core.png" alt="The Core tab of the options editor" width="280"> | <img src="docs/screenshots/config-tab-maps.png" alt="The Maps tab of the options editor" width="280"> | <img src="docs/screenshots/config-tab-storages.png" alt="The Storages tab of the options editor" width="280"> |
-| Core | Maps | Storages |
-| <img src="docs/screenshots/config-tab-web-app.png" alt="The Web app tab of the options editor" width="280"> | <img src="docs/screenshots/config-tab-web-server.png" alt="The Web server tab of the options editor" width="280"> | <img src="docs/screenshots/config-tab-server-plugin.png" alt="The Server plugin tab of the options editor" width="280"> |
-| Web app | Web server | Server plugin |
-| <img src="docs/screenshots/config-tab-run.png" alt="The Run tab of the options editor, showing the command-line flags a render is started with" width="280"> | <img src="docs/screenshots/config-search.png" alt="The options editor's search, which reaches every setting on all of the tabs at once" width="280"> | <img src="docs/screenshots/config-regex-builder.png" alt="The regex builder anchored to the options editor's search bar" width="280"> |
-| Run | The search across every tab | Its regex builder |
-| <img src="docs/screenshots/config-tab-history.png" alt="The History tab of the options editor, which lists the saved revisions of the open config folder" width="280"> | | |
-| History | | |
-
-Deleting a map's configuration is guarded the same way any destructive action is, and the gate
-names what would actually go before it asks.
-
-<img src="docs/screenshots/config-delete-gate.png" alt="The confirmation that guards deleting a map's configuration, naming the file that would go, the map id whose tiles stop being served, and that already-rendered tiles are not deleted, above two key switches, a slider and an emergency exit" width="420">
-
-These captures show the editor holding BlueMap's own generated defaults, which is what it opens
-on when this machine has no config folder to carry on from - it says so in a notice across the
-top. Every setting, tab and control in them is real, live and savable; what is absent is a folder
-read off the machine, not the ability to write one.
-
-</details>
-
-<details>
-<summary><b>Making a map</b> - the wizard, step by step, after reading a real world off disk</summary>
-
-| | |
-|---|---|
-| <img src="docs/screenshots/wizard-1-world.png" alt="The make-a-map wizard on its first step, asking for a world folder, with its five steps listed across the top" width="420"> | <img src="docs/screenshots/wizard-1-world-read.png" alt="The wizard's first step after the world folder has been read, naming the dimensions it found and how many region files each holds" width="420"> |
-| Choose a world | The same step, after the folder is read |
-| <img src="docs/screenshots/wizard-2-name-and-dimension.png" alt="The wizard's name and dimension step" width="420"> | <img src="docs/screenshots/wizard-3-options.png" alt="The wizard's options step" width="420"> |
-| Name and dimension | Options |
-| <img src="docs/screenshots/wizard-4-where-it-goes.png" alt="The wizard's step for choosing where the rendered map is written" width="420"> | <img src="docs/screenshots/wizard-5-review.png" alt="The wizard's review step, showing every decision the earlier steps collected before a render is started" width="420"> |
-| Where it goes | Review |
-
-<img src="docs/screenshots/wizard-release-downloads.png" alt="The release downloads panel, which offers to fetch a world from a GitHub release for somebody with no Minecraft save on this machine" width="600">
-
-</details>
-
-<details>
-<summary><b>Dialogs, notifications and the destructive-action gate</b></summary>
-
-Nothing that only informs is a dialog. Messages appear in a corner, never block, and stay
-readable afterwards in a history.
-
-| | |
-|---|---|
-| <img src="docs/screenshots/profiles-manager.png" alt="The maps and servers manager, listing the maps rendered on this computer and the remote BlueMap servers the application knows about, with fields for adding another" width="420"> | <img src="docs/screenshots/notifications-toast.png" alt="The notification corner reporting what the options editor loaded when it opened, without blocking anything" width="420"> |
-| Maps and servers | A message in the corner |
-| <img src="docs/screenshots/notifications-corner.png" alt="The small bell button in the bottom right corner that opens the notification history, showing a count of three" width="120"> | <img src="docs/screenshots/notifications-history.png" alt="The notification history panel, listing three messages with their level and the time each was raised" width="300"> |
-| The button that opens the history | The history itself |
-
-A destructive action takes two keys and a full-travel slider, and an emergency exit is available
-throughout.
-
-| | | |
-|---|---|---|
-| <img src="docs/screenshots/super-confirm-untouched.png" alt="The reset-settings gate before either key is turned, with the slider refusing to move" width="280"> | <img src="docs/screenshots/super-confirm-one-key.png" alt="The reset-settings gate with one key turned, which is not enough to arm the slider" width="280"> | <img src="docs/screenshots/super-confirm-armed.png" alt="The reset-settings gate with both keys turned and the slider armed" width="280"> |
-| Untouched | One key | Both keys, armed |
-
-</details>
-
-<details>
-<summary><b>What is not captured, and why</b></summary>
-
-The harness records the surfaces it could not reach rather than substituting something that
-looks similar. As of the committed set:
-
-- **A signed-in GitHub account.** Signing in needs a real account and a real device-flow round
-  trip to github.com, and the capture guard refuses every request that is not loopback. The
-  signed-out state of the account section is real, and it is the one shown above.
-- **A release's asset list, and a download in progress.** Both need real traffic to github.com.
-  The panel is shown in the state it is in before anything has been asked for.
-- **The render progress panel.** It only exists while a render is actually running, which needs
-  a Java runtime, an accepted Mojang download consent and minutes of work. The capture run
-  declines that consent.
-- **Interrupted renders.** That surface only appears when a previous render was interrupted and
-  left a session behind, and the throwaway profile the harness uses has never started one.
-- **The marker search and sort controls.** The map the run captured carries no markers, so the
-  marker menu has no marker section and those controls are not on screen to photograph.
-- **The options editor's save plan.** That dialog lists the files a save would write, and its
-  Save control is disabled while the editor has no folder attached, so there is no door to open
-  it through in the state the captures were taken in.
-
-The exact list for the committed set, with reasons, is the `skipped` array in
-`docs/screenshots/manifest.json`.
-
-</details>
-
-## Build it
-
-Requires **Node 22+** and **pnpm 10**. The upstream Java reference is a git submodule; the port
-reads it directly.
+Everything except the world source is left at the workflow's own defaults, which is part of
+the point — the defaults are under test too.
 
 ```sh
-git clone https://github.com/Ding-Ding-Projects/material-bluemap.git
-cd material-bluemap
-git submodule update --init --recursive
-
-node scripts/bootstrap.mjs
+gh workflow run 'Render world' \
+  --repo DingDingChae/bluemap-tiny-render-probe \
+  -f world-source=repository \
+  -f world=worlds/world \
+  -f dimension=minecraft:overworld \
+  -f map-id=world \
+  -f map-name=World \
+  -f output=artifact
 ```
 
-That one command installs and **verifies** everything: workspace dependencies, the
-Electron binary, a JDK matching upstream's toolchain, Gradle, the BlueMap jars built from the
-vendored source, and the Playwright browsers the screenshot harness drives. It asks nothing and
-needs no administrator rights, and every install is repository-local or user-scoped so no
-machine-wide toolchain is touched.
+<details>
+<summary><strong>What each input means</strong></summary>
 
-It verifies rather than assumes, which is not pedantry: Electron once shipped a `dist/` folder
-containing only `locales/`, with no binary at all, and its own installer kept exiting 0 because
-the folder existed. A presence check passes that; running the binary does not. Where a
-dependency's own installer is the thing that is broken, bootstrap repairs it.
+| Input | Value used here | Meaning |
+| --- | --- | --- |
+| `world-source` | `repository` | Take the world from this repository's own checkout. No download, no unpacking, no network — which is what makes the run fast and what makes a failure unambiguous. |
+| `world` | `worlds/world` | Path in the checkout to the world folder, the one holding `level.dat` and `region/`. This is the workflow's own default, so it is exercised as written. |
+| `dimension` | `minecraft:overworld` | Which dimension to render. The planner looks for that dimension's region files and refuses to render an empty map — which is exactly how the trap below announces itself. |
+| `map-id` | `world` | Storage id, used in the output paths and in the concurrency group. |
+| `map-name` | `World` | Display name in the rendered webapp. Cosmetic. |
+| `output` | `artifact` | Where the finished map goes. `artifact` keeps it as a run artifact. `artifact-and-pages` would also publish it, which in this repository would fight the status page for the one Pages site. |
+
+</details>
+
+**Where the output goes.** With `output=artifact` the rendered map is attached to the run as an
+artifact and expires with GitHub's normal artifact retention. Nothing is committed back to this
+repository and nothing is published; the run summary says where the map went.
+
+## The trap: git silently drops every region file
+
+This is the one that will cost you an afternoon, so it is the reason this section exists.
+
+The product repository's `.gitignore` contains `*.mca`, because it generates test worlds
+during development and none of them belong in the tree. This probe was made by cloning that
+repository, so it inherited the rule.
+
+Commit a world under it and git takes the `level.dat`, takes the folders, takes the structure —
+and drops every region file on the floor.
+
+**There is no warning.** The commit succeeds. `git status` is clean. The tree looks right in
+the web view. Then the render fails at the planning step with:
+
+```
+Found a world at .../world-in/world but no region files for dimension 'minecraft:overworld'.
+A world with nothing generated in that dimension has nothing to render.
+  - .../world-in/world/region exists but holds no .mca region files
+```
+
+Which reads as a broken renderer and is a missing world. The error message is accurate and
+still sends you looking in the wrong place, because the thing that went wrong happened at
+`git add` time, hours earlier, in silence.
+
+**The fix**, at the end of this repository's `.gitignore`:
+
+```gitignore
+!worlds/world/region/
+!worlds/world/region/*.mca
+```
+
+Two lines rather than one, because a negation cannot re-include a file inside a directory that
+is itself excluded — so the directory is un-excluded before the files are. A second world
+committed here needs its own pair.
+
+**Verify it rather than trusting it.** `git check-ignore -v <path>` prints the rule that
+excludes a file and exits 0; for a file the negations have rescued it prints nothing and exits
+1. Against this repository's own world that is silence, and against a second world added
+without its own pair it is `.gitignore:14:*.mca` — which is the bug, named, before any CI time
+is spent on it.
+
+Once committed, confirm the region files are genuinely in the tree and not merely on disk:
 
 ```sh
-node scripts/bootstrap.mjs --check       # verify only, install nothing
-node scripts/bootstrap.mjs --skip-jars   # skip the slow first Gradle build
-
-cd design
-pnpm build
-pnpm test
-pnpm lint
+git ls-files worlds/world/region/
 ```
 
-Everything except `plan.md` and repository metadata lives in `design/`, a pnpm workspace of
-ten packages.
+An empty answer there is the whole bug.
 
-Generate a test world without needing Minecraft, a server jar or a network connection:
+## Other traps
+
+### The workflow token cannot create a Pages site
+
+This repository's Pages workflow failed on every run with:
+
+```
+Create Pages site failed. Error: Resource not accessible by integration
+```
+
+The repository had never published Pages, and a job's `pages: write` permission lets it
+publish to a site that exists rather than create one. It reads as a broken build and it is a
+repository setting nobody had turned on. Enabling it once is the whole fix:
 
 ```sh
-node design/packages/worldgen/dist/cli.js --seed 1 --size 1000 --out ./test-world
+gh api -X POST repos/{owner}/{repo}/pages -f build_type=workflow
 ```
 
-That writes anvil format byte by byte: 3969 chunks across four region files, about 16 MB on disk
-and 8 MB zipped, in a few seconds. The same seed always produces byte-identical output.
+### A repository has one Pages site, and two workflows will fight over it
 
-At the latest release the project is **97,723 lines** hand written across 607 files, or 112,977
-lines across 1,021 files counting bundled data. Every release publishes the full breakdown,
-generated at the tagged commit by `scripts/count-lines.mjs`.
+Two workflows deploying to one Pages site do not merge. The last to finish wins, and the site
+shows whichever that was, with nothing anywhere saying so. See the divergence below.
 
-## Rendering on GitHub Actions, for computers that cannot render locally
+## Deliberate divergences from the product repository
 
-Rendering a big Minecraft world is hours of CPU and gigabytes of disk. On a thin laptop
-that is an afternoon of the fan at full speed and, on some machines, a render that never
-finishes at all. **The point of this feature is that your computer does not do the work:**
-a GitHub standard runner has 4 vCPU, around 14 GB of free disk and nothing else to do, and
-the `Render world` workflow will use as many of them in parallel as the world needs. Your
-machine uploads the world and then waits.
+Everything here is otherwise a copy of the product repository, so the divergences are worth
+naming rather than leaving for somebody to find in a diff.
 
-The desktop app drives the whole loop as one action — upload the world as release assets,
-start the workflow, follow the run and report its real per-job states, download the
-finished map, and register it so it opens exactly like a local render. It reuses the backup
-subsystem for the upload, the download subsystem for the transfer, and the render subsystem
-for the mount; there is no second uploader, downloader or credential anywhere in it. It is
-resumable, so closing the app during a four-hour render and reopening it afterwards picks
-the run back up, and it will not upload a world it can see has not changed. It can drive
-GitHub through the app's own sign-in or through an authenticated `gh` CLI, and it says
-which credential is in play.
+| Change | Why |
+| --- | --- |
+| `worlds/world/` is new | The tiny world this probe exists to render. |
+| `.gitignore` lifts `*.mca` for that path | Otherwise the world is committed without its region files. See [the trap](#the-trap-git-silently-drops-every-region-file). |
+| `.github/workflows/status-page.yml` is new | Publishes the status page. It has no counterpart in the product repository, which publishes a documentation site instead. |
+| `.github/status/` is new | The status page generator and this probe's description of itself. |
+| `.github/workflows/pages.yml` builds but no longer deploys | The Pages site is the status page. The base-path gate — the part of that workflow that has ever caught a real bug — runs at build time and is untouched. The built site is kept as an ordinary artifact. |
+| `README.md` is this file | The product's README describes the product. |
 
-**The trade-offs, because advertising without them wastes an afternoon:**
+## How the status page works
 
-- uploading a multi-gigabyte world takes real time and bandwidth — that is the slow part now;
-- GitHub's free Actions minutes are finite for **private** repositories, while **public**
-  repositories get unlimited standard-runner minutes;
-- a very large world can still exceed a job's six-hour budget, and a world whose archive
-  would pass a release asset's 2 GiB limit is refused before anything is packed;
-- uploading a world sends it to GitHub, and a **public** repository makes it downloadable
-  by anybody. The app says both plainly and refuses without an explicit acknowledgement.
+`.github/workflows/status-page.yml` runs `.github/status/build-status-page.mjs`, which asks the
+GitHub API for this repository's workflows and their recent runs and writes one self-contained
+HTML file. No run outcome is recorded in this repository, so there is nothing here that can
+disagree with the truth.
 
-Mojang's EULA is a real legal acceptance the workflow makes on the repository owner's
-behalf. The app never accepts it for you: it checks the consent given at first run and
-refuses when it is missing.
+It rebuilds on a schedule, whenever a tracked workflow finishes (`workflow_run`), on request
+(`workflow_dispatch`), and when the generator itself changes. Any API failure exits non-zero
+rather than publishing a page with holes in it.
 
-[`docs/render-in-actions.md`](docs/render-in-actions.md) has the whole design, including
-how the shard merge is kept correct.
+The generator is one dependency-free ES module and the page is one file with its CSS inline —
+no CDN, no fonts, no images, no analytics. It reads in light and dark themes, works on a phone,
+uses real headings and tables, and never distinguishes a result by colour alone.
 
-## Documentation
+## Licence
 
-**[ding-ding-projects.github.io/material-bluemap](https://ding-ding-projects.github.io/material-bluemap/)**
-carries an article for every feature, each stating its behaviour, configuration, failure modes,
-security considerations and verification, with a visible badge saying whether the subject is
-shipped, ported but unverified, or only specified.
-
-The source of truth lives in the repository:
-
-| Document | What it covers |
-|---|---|
-| [`plan.md`](plan.md) | The approved full port plan. Read this first. |
-| [`design/README.md`](design/README.md) | The workspace: packages, development, port notes |
-| [`design/ROADMAP.md`](design/ROADMAP.md) | Phase table and status |
-| [`design/HANDOFF.md`](design/HANDOFF.md) | Current state, wave plan, verify-from-clean checklist |
-| [`design/docs/`](design/docs/) | Porting conventions, design decisions, deviations log |
-| [`design/docs/contracts/`](design/docs/contracts/README.md) | The five product contracts and their status |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) · [`LICENSE`](LICENSE) | Repository policy, rendered as their own tabs above |
-| [`AGENTS.md`](AGENTS.md) | Instructions for automated agents working in this repository |
-
-## Contents
-
-- [Rendering engines](#rendering-engines)
-- [Phase status](#phase-status)
-- [Packages](#packages)
-- [Repository layout](#repository-layout)
-- [Minecraft version support](#minecraft-version-support)
-- [Differences from upstream BlueMap](#differences-from-upstream-bluemap)
-- [Product contracts](#product-contracts)
-- [Porting rules in one screen](#porting-rules-in-one-screen)
-- [Attribution](#attribution)
-
----
-
-<details id="rendering-engines">
-<summary><b>Rendering engines</b> (why there are two, and which one runs)</summary>
-
-Turning a Minecraft save into map tiles is the single largest and highest-risk part of this port.
-The project ships two paths to it.
-
-| | Java engine | TypeScript mesher |
-|---|---|---|
-| Status | **primary today** | in development |
-| Source | upstream BlueMap, built from `vendor/BlueMap` | `design/packages/engine` |
-| Needs a JDK | yes | no |
-| Correctness | upstream's own output, by definition | must match the Java engine byte for byte before it takes over |
-
-**Why the Java engine is primary.** It renders correctly today. Writing a mesher that produces
-byte-identical geometry is months of work, and until it is finished a pure TypeScript app cannot
-render anything at all. Driving upstream's renderer means a user can render a world now, and it
-gives the TypeScript mesher an exact oracle to be checked against rather than a plausible-looking
-approximation.
-
-**Why the TypeScript mesher still exists.** The Java path needs a JDK and carries a JVM's memory
-profile. When the mesher passes its gate, decompressed PRBM bytes identical to the Java engine's
-and lowres PNGs identical pixel for pixel across every fixture world, it becomes the default and
-the JDK requirement goes away.
-
-The app tells you which engine rendered a map. It does not silently switch.
-
-</details>
-
-<details id="phase-status">
-<summary><b>Phase status</b> (0/A/B done, C in progress, D through I pending)</summary>
-
-Mirrored from [`design/ROADMAP.md`](design/ROADMAP.md), which is the source of truth.
-
-| Phase | Scope | Status |
-|---|---|---|
-| 0 | `plan.md`, submodules (plus the `v0.10.3-mc1.12` legacy tag), monorepo scaffold, CI | **Done** |
-| A | Viewer port (65 files to TS), MD3 shell, Electron shell, embedded server plus remote proxy, live-demo verification | **Done** |
-| B | shared utils, NBT, compression, MCA parsing 1.12.2 to 26.x including legacy `Chunk_1_12`, e2e synthetic-world proofs | **Done** |
-| C | Resource-pack pipeline (VFS, blockstates/models/atlases, textures, legacy compat, Mojang downloader, `textures.json`) | In progress |
-| D | Hires mesher, byte-exact PRBM writer, lowres LOD cascade, renderstate, file storage, masks | Pending |
-| E | RenderManager worker pool, watch re-render, full HTTP routes plus SSE, config schema, standalone server CLI and Dockerfile | Pending |
-| F | Full options GUI (all settings, map wizard, storage editors, config import) | Pending |
-| G | Docker hosting GUI (dockerode instance manager) | Pending |
-| H | SQL storages, command palette, marker editor, JS addon system, static export, three.js upgrade | Pending |
-| I | Local live players (playerdata/RCON), measurement/waypoints/gallery/scheduler/dashboard/update checker, packaging | Pending |
-| Contracts | The five product contracts in [`design/docs/contracts/`](design/docs/contracts/README.md) | Pending, lands with F through I |
-
-Deferred verification flag: the lz4-java block-framing constants and PRBM byte-exactness still
-need oracle validation against a dockerized upstream Java CLI. That is recorded in
-[`design/docs/deviations.md`](design/docs/deviations.md) and is a Phase B/D exit criterion.
-
-</details>
-
-<details id="packages">
-<summary><b>Packages</b> (what the eight workspace packages are for)</summary>
-
-| Package | Purpose |
-|---|---|
-| `design/packages/shared` | Wire formats (settings/textures/markers/players), config schema, math, path codecs |
-| `design/packages/nbt` | Binary NBT reader/writer with schema mapping (a BlueNBT-subset port) |
-| `design/packages/engine` | Render engine: MCA world parsing, resource packs, hires/lowres tile rendering, storage, render manager |
-| `design/packages/server` | Service facade, config, HTTP server and SSE, live data, commands, addon API |
-| `design/packages/cli` | Standalone server CLI and Docker image |
-| `design/packages/viewer` | three.js viewer library, a port of the BlueMap webapp core |
-| `design/packages/ui` | Material Design 3 Vue UI |
-| `design/packages/app` | Electron desktop app (embedded server, Docker hosting, options GUI) |
-
-</details>
-
-<details id="repository-layout">
-<summary><b>Repository layout</b> (where things live and why)</summary>
-
-```
-plan.md                  the approved full port plan
-design/                  the pnpm workspace (all code)
-  packages/              the eight packages above
-  docs/                  porting conventions, decisions, deviations, contracts
-  tools/                 the worker-isolated reference regex builder
-  LICENSE, NOTICE        licence and upstream attribution for the ported code
-vendor/BlueMap           upstream Java/JS reference, git submodule @ e664c1a
-.github/workflows/ci.yml lint, build and test on push and pull request
-```
-
-`vendor/BlueMap` is a read-only reference. The port reads it file by file; nothing in it is
-edited, and nothing from it is copied without attribution in `design/NOTICE`.
-
-</details>
-
-<details id="minecraft-version-support">
-<summary><b>Minecraft version support</b> (1.12.2 through 26.x, and where legacy support came from)</summary>
-
-Current upstream BlueMap decodes 1.13 and newer. Support for 1.12.2 is combined back in from
-upstream tag `v0.10.3-mc1.12`, the last release that carried it: the `Chunk_1_12` decoder, the
-legacy block-id mapper, and the 15 neighbour-derived block-state extensions (fence connections,
-snowy grass, and the rest).
-
-`design/packages/engine/test/world-e2e.test.ts` is the acceptance proof for this. It builds a
-synthetic 1.18 world and a synthetic 1.12.2 world byte by byte, then asserts exact block state,
-biome and light decoding through `MCAWorld`, including the legacy extension reconstruction.
-
-</details>
-
-<details id="differences-from-upstream-bluemap">
-<summary><b>Differences from upstream BlueMap</b> (what a port cannot carry over, and the security fixes)</summary>
-
-Structural differences, because a TypeScript port cannot reproduce them one for one:
-
-- Java jar **addons** cannot load without a JVM. An equivalent JS/ESM addon system against the
-  ported TypeScript API replaces them.
-- The six Minecraft-server **platform adapters** (paper, spigot, fabric, forge, neoforge,
-  sponge) embed BlueMap inside a server JVM and have no desktop equivalent. Live data comes
-  from remote BlueMap servers, or from local `playerdata` and RCON polling, which is a capability
-  beyond upstream.
-- The Java **BlueMapAPI artifact** is not shipped. Its wire formats and API surface are ported
-  to TypeScript.
-- **Metrics** are opt-in here. Upstream defaults to opt-out.
-
-Deliberate security deviations, mandated by the porting conventions:
-
-- Marker and popup HTML is passed through DOMPurify before it reaches `innerHTML`. Upstream
-  injects it raw.
-- `PopupMarker` uses event listeners instead of inline `onclick`, so the viewer works under a
-  strict Content-Security-Policy.
-
-Every intentional difference, including the ones above, is recorded with its upstream file and
-line in [`design/docs/deviations.md`](design/docs/deviations.md). That log is a hard rule, not a
-convention: a port that diverges silently is a port nobody can check.
-
-</details>
-
-<details id="product-contracts">
-<summary><b>Product contracts</b> (five cross-cutting UI requirements, none implemented yet)</summary>
-
-Five contracts apply to every user-facing surface this project ships: a regex builder on every
-search bar, full browser-style tabbed navigation, per-element appearance editors with an
-infinite colour picker, English / Hong Kong Cantonese / bilingual language modes with
-per-language funny-level sliders, and super confirmation for destructive actions.
-
-**None of the five is implemented yet.** The `ui` package is currently a shell of 9 TypeScript
-and Vue source files plus 2 stylesheets. The roadmap lands the contracts with Phases F through I.
-Each contract has its own document, and
-[`design/docs/contracts/README.md`](design/docs/contracts/README.md) is the index with the
-per-contract status.
-
-</details>
-
-<details id="porting-rules-in-one-screen">
-<summary><b>Porting rules in one screen</b> (the short version of the conventions)</summary>
-
-The full text is [`design/docs/porting-conventions.md`](design/docs/porting-conventions.md).
-The short version:
-
-1. Fidelity first. Port file by file and preserve class, method, field and constant names and
-   the control flow. The upstream file is the spec.
-2. Same relative path and file name as upstream, with a `.ts` extension.
-3. TypeScript strict. Avoid `any`; use `unknown` plus narrowing where upstream is dynamic.
-4. Keep upstream logic comments. Drop upstream licence headers, since attribution lives in
-   `design/NOTICE`.
-5. No behavioural improvements during the port. Bug-for-bug compatibility unless the plan calls
-   out a change, and every intentional deviation goes in `design/docs/deviations.md`.
-6. Node packages are ESM with explicit `.js` extensions on relative imports (NodeNext).
-   Browser-bundled packages use bundler resolution.
-7. Preserve integer semantics where Java int/long maths matters.
-8. Every ported module with non-trivial logic gets a colocated vitest.
-9. Prettier with 4-space indent, to stay visually close to the upstream Java and JS.
-
-</details>
-
-<details id="attribution">
-<summary><b>Attribution</b> (upstream copyright and the Minecraft asset position)</summary>
-
-This project is derived from BlueMap, MIT licensed, Copyright (c) Blue
-(<https://bluecolored.de>) and contributors. Full attribution, including the exact upstream
-commit and the BlueMapAPI commit the wire formats come from, is in
-[`design/NOTICE`](design/NOTICE). This repository is MIT licensed; see [`LICENSE`](LICENSE).
-
-Minecraft assets (block models, textures) are the property of Mojang AB and are **not**
-distributed with this project. The application downloads the Minecraft client jar from Mojang's
-servers at runtime, only after explicit user consent, mirroring upstream BlueMap's
-accept-download flow. BlueMap's own `resourceExtensions` JSONs are MIT and are bundled.
-
-</details>
+Inherited from the product repository. See [LICENSE](LICENSE).

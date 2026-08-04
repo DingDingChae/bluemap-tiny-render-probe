@@ -1,0 +1,94 @@
+{
+  "title": "material-bluemap tiny render probe",
+  "tagline": "A 96x96 world committed to the repository, so the whole render pipeline finishes in minutes instead of hours.",
+  "productRepository": "Ding-Ding-Projects/material-bluemap",
+  "primaryWorkflows": [
+    "Render world",
+    "CI",
+    "Pages"
+  ],
+  "reusableWorkflows": {
+    "BlueMap jars": "the Render world workflow",
+    "Render one wave of shards": "the Render world workflow"
+  },
+  "summary": [
+    "This repository is not the product. It is a disposable copy of material-bluemap carrying one deliberately tiny Minecraft world - a single 96x96 region file at worlds/world - so that the entire render pipeline can be run end to end in minutes.",
+    "It exists separately because the interesting bugs in a render workflow are almost never in the rendering. They are in the fetching, the planning, the sharding, the merging and the publishing, and every one of those can be exercised by a world small enough to fit in a git object. Probing them against a real world means waiting hours to find out that a path was wrong, and paying for the wait every time you change one line.",
+    "So this probe trades away everything about scale in exchange for a fast, honest answer to one question: does a world go in one end and a map come out the other."
+  ],
+  "proves": [
+    "The repository world source end to end: reading a world out of the checkout, planning the render, sharding it, running the shards, merging the pieces and publishing the result.",
+    "That a world committed to a repository survives the commit at all - which is not free, and is the trap described below.",
+    "That the render workflow's dispatch inputs, defaults and concurrency behave the way the workflow file says they do, quickly enough to iterate on.",
+    "That the plan step's smallest case works: one region file, one shard, no matrix, no waves, no tree merge. The degenerate case is the one that special-cased code tends to get wrong."
+  ],
+  "doesNotProve": [
+    "Anything about sharding at scale. One region file produces one shard, so the matrix split, the sequential waves past 256 shards and the tree merge are all skipped here - none of them are exercised by this probe.",
+    "Anything about the release-asset or URL world sources, part joining or checksum verification. This world comes out of the tree; the CI probe covers the release path.",
+    "Anything about the rendered map's correctness. Whether the tiles are right belongs to the product repository's oracle comparison; this only proves the pipeline runs.",
+    "Anything about timing on a real world. A render that finishes in minutes here says nothing about one that takes hours, especially about the disk and memory ceilings that only appear at size."
+  ],
+  "dispatch": {
+    "intro": "The render is dispatched by hand. Everything except the world source is left at the workflow's own defaults, which is part of the point - the defaults are under test too.",
+    "command": "gh workflow run 'Render world' \\\n  --repo DingDingChae/bluemap-tiny-render-probe \\\n  -f world-source=repository \\\n  -f world=worlds/world \\\n  -f dimension=minecraft:overworld \\\n  -f map-id=world \\\n  -f map-name=World \\\n  -f output=artifact",
+    "inputs": [
+      {
+        "name": "world-source",
+        "value": "repository",
+        "meaning": "Take the world from this repository's own checkout. No download, no unpacking, no network - which is what makes the run fast and what makes a failure unambiguous."
+      },
+      {
+        "name": "world",
+        "value": "worlds/world",
+        "meaning": "Path in the checkout to the world folder - the one holding level.dat and region/. This is the workflow's default value, so it is exercised as written."
+      },
+      {
+        "name": "dimension",
+        "value": "minecraft:overworld",
+        "meaning": "Which dimension to render. The planner looks for that dimension's region files and refuses to render an empty map, which is exactly how the missing-region-files trap below announces itself."
+      },
+      {
+        "name": "map-id",
+        "value": "world",
+        "meaning": "Storage id, used in the output paths and in the concurrency group."
+      },
+      {
+        "name": "map-name",
+        "value": "World",
+        "meaning": "Display name in the rendered webapp. Cosmetic, and left at the default."
+      },
+      {
+        "name": "output",
+        "value": "artifact",
+        "meaning": "Where the finished map goes. artifact keeps it as a run artifact; artifact-and-pages would also publish it, which in this repository would fight the status page you are reading for the one Pages site."
+      }
+    ]
+  },
+  "notes": [
+    {
+      "id": "mca",
+      "heading": "The trap: git silently drops every region file",
+      "body": [
+        "The product repository's .gitignore contains *.mca, because it generates test worlds during development and none of them belong in the tree. This probe was made by cloning that repository, so it inherited the rule.",
+        "Commit a world under it and git takes the level.dat, the folders and the structure, and drops every region file on the floor. There is no warning. The commit succeeds, git status is clean, the tree looks right in the web view, and the render then fails at the planning step with: 'Found a world at ... but no region files for dimension minecraft:overworld'. That reads as a broken renderer, and it is a missing world.",
+        "This repository's .gitignore lifts the rule by name for its own world, with negated patterns for worlds/world/region/ and worlds/world/region/*.mca. A negation cannot re-include a file inside an excluded directory, so the directory has to be un-excluded before the files can be - which is why there are two lines and not one. If you add a second world here, it needs its own pair."
+      ]
+    },
+    {
+      "id": "pages-token",
+      "heading": "The workflow token cannot create a Pages site",
+      "body": [
+        "This repository's Pages workflow failed with 'Create Pages site failed: Resource not accessible by integration' every time it ran, because the repository had never published Pages and the workflow token may publish to a site that exists rather than create one.",
+        "It reads as a broken build and it is a repository setting nobody had turned on. Enabling Pages once with the API - a POST to /repos/{owner}/{repo}/pages with build_type: workflow - is the whole fix, and is what was done here."
+      ]
+    },
+    {
+      "id": "one-site",
+      "heading": "A repository has one Pages site, and two workflows will fight over it",
+      "body": [
+        "This repository inherited the product's Pages workflow, which builds and deploys the documentation site, and the status page you are reading wants the same site. Two workflows deploying to one Pages site do not merge - the last to finish wins.",
+        "So the inherited Pages workflow here builds the documentation site and runs its base-path gate, which is the part that has ever caught a bug, and stops before deploying. The status page owns the site. Both workflows still appear on this page with their real results."
+      ]
+    }
+  ]
+}
