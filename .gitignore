@@ -22,3 +22,10 @@ test-world/
 
 # Compiled classes and dumps of the unit-level PRBM reference capture.
 tools/oracle/prbm/out/
+
+# This probe exists to render a world committed to the repository, so the rule that
+# keeps generated worlds out of the product repository has to be lifted for this one.
+# Without this, git silently drops every region file and the workflow correctly reports
+# a world with nothing in it - which looks like a broken renderer and is a missing world.
+!worlds/world/region/
+!worlds/world/region/*.mca
